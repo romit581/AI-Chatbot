@@ -1,74 +1,201 @@
-import tkinter as tk
-from tkinter import scrolledtext
+import sys
+from PyQt5.QtWidgets import (
+    QApplication, QWidget, QVBoxLayout, QHBoxLayout,
+    QLabel, QLineEdit, QPushButton, QScrollArea
+)
+from PyQt5.QtCore import Qt, QTimer, QPropertyAnimation
+from PyQt5.QtGui import QFont, QPixmap
 from openai import OpenAI
 
-# 🔑 Setup OpenRouter
+# 🔑 OpenRouter setup
 client = OpenAI(
-    api_key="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",
-    base_url="https://openrouter.ai/api/v1"
+    api_key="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",
+    base_url="https://openrouter.ai/api/v1",
+    default_headers={
+        "HTTP-Referer": "http://localhost",
+        "X-Title": "AI Chat App"
+    }
 )
 
-# Store conversation
 messages = [
     {"role": "system", "content": "You are a helpful AI assistant."}
 ]
 
-# Function to send message
-def send_message():
-    user_input = entry.get()
+# ---------------- MESSAGE BUBBLE ---------------- #
 
-    if user_input.strip() == "":
-        return
+class MessageBubble(QWidget):
+    def __init__(self, text, is_user=False):
+        super().__init__()
 
-    # Show user message
-    chat_area.insert(tk.END, "You: " + user_input + "\n", "user")
-    entry.delete(0, tk.END)
+        self.setStyleSheet("background: transparent;")
 
-    messages.append({"role": "user", "content": user_input})
+        layout = QHBoxLayout()
+        layout.setContentsMargins(10, 5, 10, 5)
 
-    try:
-        response = client.chat.completions.create(
-            model="deepseek/deepseek-chat",
-            messages=messages
-        )
+        # Avatar Image
+        avatar = QLabel()
+        pixmap = QPixmap("assets/user.png" if is_user else "assets/bot.png")
+        avatar.setPixmap(pixmap.scaled(32, 32, Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
-        reply = response.choices[0].message.content
+        # Bubble
+        bubble = QLabel(text)
+        bubble.setWordWrap(True)
+        bubble.setMaximumWidth(320)
+        bubble.setFont(QFont("Segoe UI", 10))
+
+        if is_user:
+            bubble.setStyleSheet("""
+                background-color: #4FC3F7;
+                color: black;
+                padding: 10px;
+                border-radius: 18px;
+            """)
+            layout.addStretch()
+            layout.addWidget(bubble)
+            layout.addWidget(avatar)
+        else:
+            bubble.setStyleSheet("""
+                background-color: #2A2A2A;
+                color: white;
+                padding: 10px;
+                border-radius: 18px;
+            """)
+            layout.addWidget(avatar)
+            layout.addWidget(bubble)
+            layout.addStretch()
+
+        self.setLayout(layout)
+
+        # ✨ Fade animation
+        self.setWindowOpacity(0)
+        self.anim = QPropertyAnimation(self, b"windowOpacity")
+        self.anim.setDuration(400)
+        self.anim.setStartValue(0)
+        self.anim.setEndValue(1)
+        self.anim.start()
+
+
+# ---------------- MAIN APP ---------------- #
+
+class ChatApp(QWidget):
+    def __init__(self):
+        super().__init__()
+
+        self.setWindowTitle("AI Chat")
+        self.setGeometry(100, 100, 520, 680)
+
+        self.setStyleSheet("""
+            QWidget {
+                background-color: #0f0f0f;
+                color: white;
+            }
+        """)
+
+        main_layout = QVBoxLayout()
+
+        # Header
+        header = QLabel("AI Chat")
+        header.setAlignment(Qt.AlignCenter)
+        header.setStyleSheet("""
+            background-color: #202123;
+            font-size: 16px;
+            font-weight: bold;
+            padding: 12px;
+        """)
+
+        # Chat Layout
+        self.chat_layout = QVBoxLayout()
+        self.chat_layout.setAlignment(Qt.AlignTop)
+
+        chat_widget = QWidget()
+        chat_widget.setLayout(self.chat_layout)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setWidget(chat_widget)
+        self.scroll.setStyleSheet("border: none;")
+
+        # Input Area
+        input_layout = QHBoxLayout()
+
+        self.input = QLineEdit()
+        self.input.setPlaceholderText("Message AI...")
+        self.input.setStyleSheet("""
+            background-color: #2A2A2A;
+            border-radius: 15px;
+            padding: 10px;
+        """)
+
+        send_btn = QPushButton("➤")
+        send_btn.setStyleSheet("""
+            background-color: #19c37d;
+            border-radius: 15px;
+            padding: 10px;
+        """)
+
+        send_btn.clicked.connect(self.send_message)
+        self.input.returnPressed.connect(self.send_message)
+
+        input_layout.addWidget(self.input)
+        input_layout.addWidget(send_btn)
+
+        # Assemble Layout
+        main_layout.addWidget(header)
+        main_layout.addWidget(self.scroll)
+        main_layout.addLayout(input_layout)
+
+        self.setLayout(main_layout)
+
+        self.add_message("Hi! How can I help you today?", False)
+
+    # ---------------- FUNCTIONS ---------------- #
+
+    def add_message(self, text, is_user):
+        bubble = MessageBubble(text, is_user)
+        self.chat_layout.addWidget(bubble)
+
+        QTimer.singleShot(100, lambda: self.scroll.verticalScrollBar().setValue(
+            self.scroll.verticalScrollBar().maximum()
+        ))
+
+    def send_message(self):
+        user_text = self.input.text().strip()
+        if not user_text:
+            return
+
+        self.add_message(user_text, True)
+        self.input.clear()
+
+        # Typing indicator
+        self.typing = MessageBubble("Typing...", False)
+        self.chat_layout.addWidget(self.typing)
+
+        QTimer.singleShot(1000, lambda: self.get_ai_response(user_text))
+
+    def get_ai_response(self, prompt):
+        self.typing.setParent(None)
+
+        messages.append({"role": "user", "content": prompt})
+
+        try:
+            response = client.chat.completions.create(
+                model="openai/gpt-3.5-turbo",
+                messages=messages
+            )
+            reply = response.choices[0].message.content
+        except Exception as e:
+            print("ERROR:", e)
+            reply = "Connection error"
+
         messages.append({"role": "assistant", "content": reply})
 
-        # Show bot response
-        chat_area.insert(tk.END, "Bot: " + reply + "\n\n", "bot")
-
-    except Exception as e:
-        chat_area.insert(tk.END, "Error: " + str(e) + "\n\n")
-
-    chat_area.yview(tk.END)
+        self.add_message(reply, False)
 
 
-# ---------------- UI ---------------- #
+# ---------------- RUN ---------------- #
 
-root = tk.Tk()
-root.title("AI Chat App")
-root.geometry("500x600")
-
-# Chat display
-chat_area = scrolledtext.ScrolledText(root, wrap=tk.WORD, font=("Arial", 12))
-chat_area.pack(padx=10, pady=10, fill=tk.BOTH, expand=True)
-
-# Colors
-chat_area.tag_config("user", foreground="blue")
-chat_area.tag_config("bot", foreground="green")
-
-# Input frame
-frame = tk.Frame(root)
-frame.pack(pady=10)
-
-entry = tk.Entry(frame, width=35, font=("Arial", 12))
-entry.pack(side=tk.LEFT, padx=5)
-
-send_button = tk.Button(frame, text="Send", command=send_message)
-send_button.pack(side=tk.LEFT)
-
-# Enter key support
-root.bind("<Return>", lambda event: send_message())
-
-root.mainloop()
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    window = ChatApp()
+    window.show()
+    sys.exit(app.exec_())
